@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PLANTRA | History</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="brand">PLANTRA</div>
+      <nav class="nav">
+        <a class="nav-link" href="{{ url_for('index') }}">Live</a>
+        <a class="nav-link" href="{{ url_for('map_view') }}">Farm Status</a>
+        <a class="nav-link" href="{{ url_for('analytics') }}">Analytics</a>
+        <a class="nav-link active" href="{{ url_for('history') }}">History</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h1 class="title">Prediction History</h1>
+          <p class="muted">최근 판별 기록을 확인하세요.</p>
+        </div>
+      </div>
+      <div class="grid">
+        {% for r in records %}
+          <div class="item" data-id="{{ r.id }}">
+            <div class="thumb">
+              <img src="{{ url_for('serve_saved_image', filename=r.filename) }}" alt="snapshot">
+              <div class="badge {{ 'ok' if r.label == 'Healthy' else 'warn' }}">{{ r.label }}</div>
+              <button class="delete-btn" onclick="deleteRecord({{ r.id }}, this)" title="삭제">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M12 4L4 12M4 4L12 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+              </button>
+            </div>
+            <div class="meta">
+              <div class="ts">
+                {{ r.timestamp }}
+                {% if r.grid_position %}
+                  <span class="grid-pos">[위치: {{ r.grid_position }}]</span>
+                {% endif %}
+              </div>
+              <div class="bars">
+                <div class="bar"><span>Healthy</span><div class="bar-fill" style="width: {{ (r.p0 * 100)|round(1) }}%"></div><span class="val">{{ (r.p0 * 100)|round(1) }}%</span></div>
+                <div class="bar"><span>Powdery</span><div class="bar-fill" style="width: {{ (r.p1 * 100)|round(1) }}%"></div><span class="val">{{ (r.p1 * 100)|round(1) }}%</span></div>
+                <div class="bar"><span>Rust</span><div class="bar-fill" style="width: {{ (r.p2 * 100)|round(1) }}%"></div><span class="val">{{ (r.p2 * 100)|round(1) }}%</span></div>
+              </div>
+            </div>
+          </div>
+        {% else %}
+          <div class="empty muted">아직 기록이 없습니다. Live 화면에서 판별을 진행하세요.</div>
+        {% endfor %}
+      </div>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <div class="muted">© {{ 2025 }} PLANTRA</div>
+  </footer>
+
+  <script>
+    async function deleteRecord(id, btn) {
+      if (!confirm('이 기록을 삭제하시겠습니까?')) return;
+      
+      btn.disabled = true;
+      btn.style.opacity = '0.5';
+      
+      try {
+        const res = await fetch(`/delete_prediction/${id}`, {
+          method: 'DELETE'
+        });
+        const data = await res.json();
+        
+        if (data.ok) {
+          // Remove the item from DOM
+          const item = btn.closest('.item');
+          item.style.transition = 'opacity 0.3s, transform 0.3s';
+          item.style.opacity = '0';
+          item.style.transform = 'scale(0.9)';
+          setTimeout(() => {
+            item.remove();
+            // If no items left, show empty message
+            const grid = document.querySelector('.grid');
+            if (grid && grid.children.length === 0) {
+              grid.innerHTML = '<div class="empty muted">아직 기록이 없습니다. Live 화면에서 판별을 진행하세요.</div>';
+            }
+          }, 300);
+        } else {
+          alert('삭제 실패: ' + (data.error || 'Unknown error'));
+          btn.disabled = false;
+          btn.style.opacity = '1';
+        }
+      } catch (err) {
+        alert('삭제 중 오류가 발생했습니다.');
+        btn.disabled = false;
+        btn.style.opacity = '1';
+      }
+    }
+  </script>
+</body>
+</html>
+
+

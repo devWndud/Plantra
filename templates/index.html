@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PLANTRA Live | Monitor</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="brand">PLANTRA</div>
+      <nav class="nav">
+        <a class="nav-link active" href="{{ url_for('index') }}">Live</a>
+        <a class="nav-link" href="{{ url_for('map_view') }}">Farm Status</a>
+        <a class="nav-link" href="{{ url_for('analytics') }}">Analytics</a>
+        <a class="nav-link" href="{{ url_for('history') }}">History</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h1 class="title">Live Camera</h1>
+          <p class="muted">실시간 카메라 스트림을 확인하고 즉시 질병 판별을 수행하세요.</p>
+        </div>
+        <button id="predictBtn" class="btn primary">질병 판별</button>
+      </div>
+      <div class="video-wrap">
+        <img id="stream" src="{{ url_for('video_feed') }}" alt="camera stream" />
+      </div>
+      <div id="result" class="result-banner hidden"></div>
+      <div id="probs" class="probs hidden"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h1 class="title">센서 정보</h1>
+          <p class="muted">실시간 온도 및 환경 센서 데이터를 확인하세요.</p>
+        </div>
+      </div>
+      <div class="sensor-grid">
+        <div class="sensor-item">
+          <div class="sensor-icon">🌡️</div>
+          <div class="sensor-label">온도</div>
+          <div class="sensor-value" id="temperature">--</div>
+          <div class="sensor-unit">°C</div>
+        </div>
+        <div class="sensor-item">
+          <div class="sensor-icon">💧</div>
+          <div class="sensor-label">습도</div>
+          <div class="sensor-value" id="humidity">--</div>
+          <div class="sensor-unit">%</div>
+        </div>
+        <div class="sensor-item">
+          <div class="sensor-icon">☀️</div>
+          <div class="sensor-label">조도</div>
+          <div class="sensor-value" id="light">--</div>
+          <div class="sensor-unit">lux</div>
+        </div>
+      </div>
+      <div class="sensor-timestamp muted" id="sensorTimestamp">마지막 업데이트: --</div>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <div class="muted">© {{ 2025 }} PLANTRA</div>
+  </footer>
+
+  <script>
+    const btn = document.getElementById('predictBtn');
+    const resultEl = document.getElementById('result');
+    const probsEl = document.getElementById('probs');
+    let lastTs = null;
+
+    function toPct(x) { return (x * 100).toFixed(1) + '%'; }
+
+    function renderResult(data) {
+      resultEl.textContent = `결과: ${data.label} (${data.timestamp})`;
+      resultEl.className = 'result-banner show ' + (data.label === 'Healthy' ? 'ok' : 'warn');
+      probsEl.innerHTML = `
+        <div class="prob-row"><span>Healthy</span><span>${toPct(data.probs.Healthy)}</span></div>
+        <div class="prob-row"><span>Powdery</span><span>${toPct(data.probs.Powdery)}</span></div>
+        <div class="prob-row"><span>Rust</span><span>${toPct(data.probs.Rust)}</span></div>
+      `;
+      probsEl.className = 'probs show';
+    }
+
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      btn.classList.add('loading');
+      resultEl.classList.add('hidden');
+      probsEl.classList.add('hidden');
+      try {
+        const res = await fetch('{{ url_for("predict") }}', { method: 'POST' });
+        const data = await res.json();
+        if (!data.ok) {
+          throw new Error(data.error || 'Prediction failed');
+        }
+        renderResult(data);
+        lastTs = data.timestamp;
+      } catch (e) {
+        resultEl.textContent = '에러: ' + e.message;
+        resultEl.className = 'result-banner show error';
+      } finally {
+        btn.disabled = false;
+        btn.classList.remove('loading');
+      }
+    });
+
+    // Poll latest prediction so WS-triggered captures also appear here
+    async function pollLatest() {
+      try {
+        const res = await fetch('{{ url_for("last_prediction_route") }}', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.ok && data.timestamp !== lastTs) {
+            renderResult(data);
+            lastTs = data.timestamp;
+          }
+        }
+      } catch (e) {
+        // ignore transient errors
+      }
+    }
+    setInterval(pollLatest, 2000);
+
+    // 센서 데이터 업데이트 함수
+    function updateSensorDisplay(data) {
+      if (data.temperature !== null && data.temperature !== undefined) {
+        document.getElementById('temperature').textContent = data.temperature.toFixed(1);
+      }
+      if (data.humidity !== null && data.humidity !== undefined) {
+        document.getElementById('humidity').textContent = data.humidity.toFixed(1);
+      }
+      if (data.light !== null && data.light !== undefined) {
+        document.getElementById('light').textContent = data.light.toFixed(0);
+      }
+      if (data.timestamp) {
+        document.getElementById('sensorTimestamp').textContent = '마지막 업데이트: ' + data.timestamp;
+      }
+    }
+
+    // 웹소켓 연결 (실시간 센서 데이터 수신)
+    let ws = null;
+    function connectWebSocket() {
+      // 웹소켓 URL 생성 (현재 페이지의 호스트 사용)
+      const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsHost = window.location.hostname;
+      const wsPort = '9000';
+      const wsUrl = `${wsProtocol}//${wsHost}:${wsPort}`;
+      
+      try {
+        ws = new WebSocket(wsUrl);
+        
+        ws.onopen = function() {
+          console.log('✅ WebSocket connected');
+          // 웹 클라이언트로 구독
+          ws.send(JSON.stringify({ command: 'SUBSCRIBE' }));
+        };
+        
+        ws.onmessage = function(event) {
+          try {
+            const data = JSON.parse(event.data);
+            
+            // 센서 데이터 업데이트
+            if (data.type === 'sensor_data') {
+              updateSensorDisplay(data);
+            }
+            // 예측 결과도 업데이트 가능
+            else if (data.type === 'prediction') {
+              renderResult(data);
+              lastTs = data.timestamp;
+            }
+          } catch (e) {
+            console.error('WebSocket message parse error:', e);
+          }
+        };
+        
+        ws.onerror = function(error) {
+          console.error('WebSocket error:', error);
+        };
+        
+        ws.onclose = function() {
+          console.log('❌ WebSocket closed, reconnecting in 3 seconds...');
+          ws = null;
+          // 3초 후 재연결
+          setTimeout(connectWebSocket, 3000);
+        };
+      } catch (e) {
+        console.error('WebSocket connection error:', e);
+        // 폴링 방식으로 폴백
+        setTimeout(connectWebSocket, 5000);
+      }
+    }
+
+    // 웹소켓 연결 시작
+    connectWebSocket();
+
+    // 폴링 방식도 백업으로 유지 (웹소켓이 실패할 경우 대비)
+    async function updateSensors() {
+      try {
+        const res = await fetch('{{ url_for("get_sensor_data") }}', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.ok) {
+            updateSensorDisplay(data);
+          }
+        }
+      } catch (e) {
+        // ignore transient errors
+      }
+    }
+    // 초기 로드 시 한 번 실행
+    updateSensors();
+    // 웹소켓이 실패할 경우를 대비해 10초마다 폴링 (백업)
+    setInterval(updateSensors, 10000);
+  </script>
+</body>
+</html>
+
+

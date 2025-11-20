@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PLANTRA | 농사 현황</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="brand">PLANTRA</div>
+      <nav class="nav">
+        <a class="nav-link" href="{{ url_for('index') }}">Live</a>
+        <a class="nav-link active" href="{{ url_for('map_view') }}">Farm Status</a>
+        <a class="nav-link" href="{{ url_for('analytics') }}">Analytics</a>
+        <a class="nav-link" href="{{ url_for('history') }}">History</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h1 class="title">농사 현황 (3×5)</h1>
+          <p class="muted">각 위치의 상세 정보를 확인하세요.</p>
+        </div>
+      </div>
+      <div class="grid-map">
+        <div id="grid-container" class="grid-container"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <div class="muted">© {{ 2025 }} PLANTRA</div>
+  </footer>
+
+  <!-- Detail Modal -->
+  <div id="detailModal" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 id="modalTitle">농사 현황 상세 정보</h2>
+        <button class="modal-close" onclick="closeDetail()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="modalImage" class="modal-image"></div>
+        <div id="modalInfo" class="modal-info"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const GRID_ROWS = 3;
+    const GRID_COLS = 5;
+    const gridContainer = document.getElementById('grid-container');
+    let gridStatus = {};
+
+    function createGrid() {
+      gridContainer.style.display = 'grid';
+      gridContainer.style.gridTemplateColumns = `repeat(${GRID_COLS}, 1fr)`;
+      gridContainer.style.gap = '12px';
+      
+      for (let row = 0; row < GRID_ROWS; row++) {
+        for (let col = 0; col < GRID_COLS; col++) {
+          const cell = document.createElement('div');
+          cell.className = 'grid-cell';
+          cell.dataset.row = row;
+          cell.dataset.col = col;
+          cell.innerHTML = `
+            <div class="grid-cell-inner">
+              <div class="grid-cell-label">${row + 1}-${col + 1}</div>
+              <div class="grid-cell-status">대기중</div>
+              <button class="grid-cell-btn detail-btn" onclick="showDetail(${row}, ${col})" disabled>상세 정보</button>
+            </div>
+          `;
+          gridContainer.appendChild(cell);
+        }
+      }
+    }
+
+    function showDetail(row, col) {
+      const key = `${row},${col}`;
+      const data = gridStatus[key];
+      if (!data || !data.label) return;
+      
+      const modal = document.getElementById('detailModal');
+      const modalTitle = document.getElementById('modalTitle');
+      const modalImage = document.getElementById('modalImage');
+      const modalInfo = document.getElementById('modalInfo');
+      
+      modalTitle.textContent = `위치 ${row + 1}-${col + 1} 상세 정보`;
+      
+      // Show image
+      if (data.filename) {
+        modalImage.innerHTML = `<img src="/target/${data.filename}" alt="Prediction image">`;
+      } else {
+        modalImage.innerHTML = '<p class="muted">이미지 없음</p>';
+      }
+      
+      // Show info
+      const labelClass = data.label === 'Healthy' ? 'ok' : (data.label === 'Powdery' ? 'powdery' : 'rust');
+      modalInfo.innerHTML = `
+        <div class="detail-row">
+          <span class="detail-label">판별 결과:</span>
+          <span class="detail-value ${labelClass}">${data.label}</span>
+        </div>
+        <div class="detail-row">
+          <span class="detail-label">판별 시간:</span>
+          <span class="detail-value">${data.timestamp}</span>
+        </div>
+        <div class="detail-probs">
+          <div class="detail-prob-row">
+            <span>Healthy</span>
+            <div class="detail-prob-bar">
+              <div class="detail-prob-fill" style="width: ${(data.p0 * 100).toFixed(1)}%"></div>
+            </div>
+            <span>${(data.p0 * 100).toFixed(1)}%</span>
+          </div>
+          <div class="detail-prob-row">
+            <span>Powdery</span>
+            <div class="detail-prob-bar">
+              <div class="detail-prob-fill powdery" style="width: ${(data.p1 * 100).toFixed(1)}%"></div>
+            </div>
+            <span>${(data.p1 * 100).toFixed(1)}%</span>
+          </div>
+          <div class="detail-prob-row">
+            <span>Rust</span>
+            <div class="detail-prob-bar">
+              <div class="detail-prob-fill rust" style="width: ${(data.p2 * 100).toFixed(1)}%"></div>
+            </div>
+            <span>${(data.p2 * 100).toFixed(1)}%</span>
+          </div>
+        </div>
+      `;
+      
+      modal.style.display = 'flex';
+    }
+    
+    function closeDetail() {
+      document.getElementById('detailModal').style.display = 'none';
+    }
+    
+    // Close modal when clicking outside
+    window.onclick = function(event) {
+      const modal = document.getElementById('detailModal');
+      if (event.target === modal) {
+        closeDetail();
+      }
+    }
+
+    async function loadGridStatus() {
+      try {
+        const res = await fetch('/get_grid_status');
+        const status = await res.json();
+        gridStatus = status;
+        
+        for (let row = 0; row < GRID_ROWS; row++) {
+          for (let col = 0; col < GRID_COLS; col++) {
+            const key = `${row},${col}`;
+            const data = status[key];
+            const cell = gridContainer.querySelector(`[data-row="${row}"][data-col="${col}"]`);
+            if (!cell) continue;
+            
+            const statusEl = cell.querySelector('.grid-cell-status');
+            const btn = cell.querySelector('.detail-btn');
+            
+            if (data && data.label) {
+              statusEl.textContent = data.label;
+              const labelClass = data.label === 'Healthy' ? 'ok' : (data.label === 'Powdery' ? 'powdery' : 'rust');
+              statusEl.className = 'grid-cell-status ' + labelClass;
+              cell.classList.add('has-result');
+              if (data.label === 'Powdery') {
+                cell.classList.add('powdery-result');
+              } else if (data.label === 'Rust') {
+                cell.classList.add('rust-result');
+              }
+              btn.disabled = false;
+            } else {
+              statusEl.textContent = '대기중';
+              statusEl.className = 'grid-cell-status';
+              cell.classList.remove('has-result', 'powdery-result', 'rust-result');
+              btn.disabled = true;
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load grid status:', err);
+      }
+    }
+
+    // Initialize
+    createGrid();
+    loadGridStatus();
+    // Refresh every 5 seconds
+    setInterval(loadGridStatus, 5000);
+  </script>
+</body>
+</html>
+
